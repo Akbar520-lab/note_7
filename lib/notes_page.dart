@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:notes_app/note.dart';
+import 'package:notes_app/note_database.dart';
 
 class NotesPage extends StatefulWidget {
   const NotesPage({super.key});
@@ -9,63 +10,75 @@ class NotesPage extends StatefulWidget {
 }
 
 class _NotesPageState extends State<NotesPage> {
-  final supabase = Supabase.instance.client;
+  final _noteDatabase = NoteDatabase();
   final textController = TextEditingController();
-
-  // Stream untuk realtime data
-  final _notesStream = Supabase.instance.client
-      .from('notes')
-      .stream(primaryKey: ['id']);
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Notes')),
-      body: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: _notesStream,
+      body: StreamBuilder(
+        stream: _noteDatabase.getNotesStream(),
         builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  'Gagal memuat notes:\n${snapshot.error}',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            );
+          }
+
+          // loading ...
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
 
           final notes = snapshot.data!;
+
+          if (notes.isEmpty) {
+            return const Center(
+              child: Text(
+                'Belum ada note. Tekan tombol + untuk menambah catatan.',
+              ),
+            );
+          }
+
           return ListView.builder(
             itemCount: notes.length,
-            itemBuilder: (context, index) {
-              final note = notes[index];
-              return ListTile(
-                title: Text(note['body'] ?? ''),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
+            itemBuilder: (context, index) => ListTile(
+              title: Text(notes[index].content),
+              trailing: SizedBox(
+                width: 100,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     IconButton(
+                      onPressed: () => editNote(notes[index]),
                       icon: const Icon(Icons.edit),
-                      onPressed: () {
-                        _editNoteDialog(note['id'], note['body']);
-                      },
                     ),
                     IconButton(
+                      onPressed: () => deleteNote(notes[index]),
                       icon: const Icon(Icons.delete),
-                      onPressed: () {
-                        _deleteNote(note['id']);
-                      },
                     ),
                   ],
                 ),
-              );
-            },
+              ),
+            ),
           );
         },
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: _addNewNote,
+        onPressed: addNewNote,
         child: const Icon(Icons.add),
       ),
     );
   }
 
-  // CREATE
-  void _addNewNote() {
+  void addNewNote() {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -74,8 +87,10 @@ class _NotesPageState extends State<NotesPage> {
         actions: [
           TextButton(
             onPressed: () {
-              _saveNote();
+              final note = Note(content: textController.text);
+              _noteDatabase.insertNote(note);
               Navigator.pop(context);
+              textController.clear();
             },
             child: const Text('Save'),
           ),
@@ -84,16 +99,9 @@ class _NotesPageState extends State<NotesPage> {
     );
   }
 
-  void _saveNote() async {
-    if (textController.text.isNotEmpty) {
-      await supabase.from('notes').insert({'body': textController.text});
-      textController.clear();
-    }
-  }
+  void editNote(Note note) {
+    textController.text = note.content;
 
-  // UPDATE
-  void _editNoteDialog(int id, String oldBody) {
-    textController.text = oldBody;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -102,23 +110,44 @@ class _NotesPageState extends State<NotesPage> {
         actions: [
           TextButton(
             onPressed: () {
-              _updateNote(id, textController.text);
-              textController.clear();
+              note.content = textController.text;
+              _noteDatabase.updateNote(note);
               Navigator.pop(context);
+              textController.clear();
             },
-            child: const Text('Update'),
+            child: const Text('Save'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              textController.clear();
+            },
+            child: const Text('Cancel'),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _updateNote(int id, String newBody) async {
-    await supabase.from('notes').update({'body': newBody}).eq('id', id);
-  }
-
-  // DELETE
-  Future<void> _deleteNote(int id) async {
-    await supabase.from('notes').delete().eq('id', id);
+  void deleteNote(Note note) {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Note'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              _noteDatabase.deleteNote(note.id!);
+              Navigator.pop(context);
+            },
+            child: const Text('Yes'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
   }
 }
